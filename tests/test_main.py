@@ -31,9 +31,12 @@ def test_empty_x_forwarded_for_is_ignored():
 
 
 def test_health():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert False, "deliberate failure to exercise AI diagnosis"
+    
+#def test_health():
+#    response = client.get("/health")
+#    assert response.status_code == 200
+#    assert response.json() == {"status": "ok"}
 
 
 def test_ready():
