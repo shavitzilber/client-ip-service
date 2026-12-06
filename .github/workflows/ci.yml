@@ -1,0 +1,160 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# No token permissions by default; each job asks for what it needs
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  # On pull requests github.sha is a temporary merge commit, so use the PR's head commit.
+  # Every job checks out this commit, so the image tag always matches the code inside it.
+  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  NAMESPACE: staging
+
+jobs:
+  lint-test:
+    name: Lint and test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Unit tests
+        run: python -m pytest
+
+  build-scan-push:
+    name: Build, scan and push image
+    needs: lint-test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+      - name: Build image
+        run: docker build -t "$IMAGE:$SHA" .
+      - name: Scan image with Trivy
+        id: scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.SHA }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          output: trivy-report.txt
+      - name: Show scan report
+        if: always() && steps.scan.outcome != 'skipped'
+        run: cat trivy-report.txt
+      - name: Upload scan report
+        if: always() && steps.scan.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-report
+          path: trivy-report.txt
+      # Only reached if the scan passed
+      - name: Push image
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$SHA"
+
+  deploy:
+    name: Helm lint, deploy and smoke test
+    needs: build-scan-push
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+      - name: Helm lint
+        run: helm lint charts/client-ip
+      # helm, kind and kubectl are preinstalled on GitHub-hosted runners
+      - name: Create kind cluster
+        run: kind create cluster --wait 120s
+      - name: Load the pushed image into the cluster
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE:$SHA"
+          kind load docker-image "$IMAGE:$SHA"
+      - name: Deploy to staging
+        run: |
+          helm upgrade --install client-ip charts/client-ip \
+            --namespace "$NAMESPACE" --create-namespace \
+            --set image.repository="$IMAGE" \
+            --set image.tag="$SHA" \
+            --wait --timeout 120s
+      - name: Smoke test
+        run: |
+          kubectl -n "$NAMESPACE" port-forward svc/client-ip 8080:80 >/dev/null &
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://localhost:8080/health
+          echo
+          curl -fsS http://localhost:8080/
+      - name: Show cluster state on failure
+        if: failure()
+        run: |
+          kubectl -n "$NAMESPACE" get pods -o wide || true
+          kubectl -n "$NAMESPACE" describe pods || true
+          kubectl -n "$NAMESPACE" logs -l app.kubernetes.io/name=client-ip --tail=50 || true
+
+  diagnose:
+    name: AI failure diagnosis
+    needs: [lint-test, build-scan-push, deploy]
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # check out the script; comment on the commit for pushes
+      actions: read # read the failed jobs and their logs
+      pull-requests: write # comment on the pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+      - name: Diagnose the failure with an LLM
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+        run: python3 scripts/diagnose_failure.py
+
+  notify:
+    name: Notify
+    needs: [lint-test, build-scan-push, deploy, diagnose]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: write
+    steps:
+      - name: Post commit status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATE: ${{ (needs.lint-test.result == 'success' && needs.build-scan-push.result == 'success' && needs.deploy.result == 'success') && 'success' || 'failure' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$STATE" \
+            -f context="ci/pipeline" \
+            -f description="Pipeline result: $STATE" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

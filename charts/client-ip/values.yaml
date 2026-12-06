@@ -1,0 +1,54 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/shavitzilber/client-ip-service
+  # CI sets this to the commit SHA. Images are published under SHA tags only,
+  # so set it explicitly; if left empty the chart's appVersion is used.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+# Port the app listens on inside the container
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 80
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+# Probes are passed to the container as-is, so any Kubernetes probe field can be set here.
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: http
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+# While this probe is running, liveness and readiness checks are delayed.
+startupProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 2
+  timeoutSeconds: 2
+  failureThreshold: 30
+
+# Name of an existing Kubernetes Secret whose keys are loaded as environment variables.
+# The chart never creates or contains secret values. See "Secrets" in the README.
+existingSecret: ""
