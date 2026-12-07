@@ -140,6 +140,13 @@ if __name__ == "__main__":
         detail = error.read().decode("utf-8", errors="replace")[:500]
         detail = " ".join(detail.split())
         print(f"::warning::AI diagnosis did not complete: HTTP {error.code}: {detail}")
-    except (OSError, KeyError, ValueError, json.JSONDecodeError, IndexError, TypeError) as error:
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        json.JSONDecodeError,
+        IndexError,
+        TypeError,
+    ) as error:
         # Network errors, missing env, or an unexpected GitHub/LLM response shape
         print(f"::warning::AI diagnosis did not complete: {error!r}")
