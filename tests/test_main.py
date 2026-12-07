@@ -30,6 +30,22 @@ def test_empty_x_forwarded_for_is_ignored():
     assert client.get("/", headers={"X-Forwarded-For": " "}).json() == {"ip": PEER_IP}
 
 
+def test_ipv6_from_x_forwarded_for():
+    assert client.get("/", headers={"X-Forwarded-For": "2001:db8::1"}).json() == {
+        "ip": "2001:db8::1"
+    }
+
+
+def test_invalid_x_forwarded_for_falls_back():
+    headers = {"X-Forwarded-For": "not-an-ip", "X-Real-IP": "198.51.100.4"}
+    assert client.get("/", headers=headers).json() == {"ip": "198.51.100.4"}
+
+
+def test_invalid_x_forwarded_for_does_not_use_later_hops():
+    headers = {"X-Forwarded-For": "not-an-ip, 203.0.113.7"}
+    assert client.get("/", headers=headers).json() == {"ip": PEER_IP}
+
+
 def test_health():
     response = client.get("/health")
     assert response.status_code == 200

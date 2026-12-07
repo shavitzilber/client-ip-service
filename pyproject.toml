@@ -1,0 +1,12 @@
+[project]
+name = "client-ip-service"
+version = "0.1.0"
+description = "FastAPI web service that returns the caller's originating IP address."
+requires-python = ">=3.13"
+readme = "README.md"
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

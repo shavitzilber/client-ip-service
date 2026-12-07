@@ -1,6 +1,18 @@
-from fastapi import FastAPI, Request
+import ipaddress
+
+from fastapi import FastAPI, HTTPException, Request
 
 app = FastAPI(title="client-ip-service")
+
+
+def _parse_ip(value: str) -> str | None:
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
 
 
 def client_ip(request: Request) -> str:
@@ -8,17 +20,19 @@ def client_ip(request: Request) -> str:
 
     A proxy (ingress, load balancer) puts the real client address in
     X-Forwarded-For or X-Real-IP. Without a proxy, the socket peer is the client.
+    Invalid header values are skipped; only the first X-Forwarded-For hop is used.
     """
     forwarded_for = request.headers.get("x-forwarded-for", "")
-    first_hop = forwarded_for.split(",")[0].strip()
-    if first_hop:
-        return first_hop
+    if ip := _parse_ip(forwarded_for.split(",")[0]):
+        return ip
 
-    real_ip = request.headers.get("x-real-ip", "").strip()
-    if real_ip:
-        return real_ip
+    if ip := _parse_ip(request.headers.get("x-real-ip", "")):
+        return ip
 
-    return request.client.host
+    if request.client and (ip := _parse_ip(request.client.host)):
+        return ip
+
+    raise HTTPException(status_code=503, detail="could not determine client IP")
 
 
 @app.get("/")

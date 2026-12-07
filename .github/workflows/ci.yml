@@ -88,7 +88,7 @@ jobs:
         with:
           ref: ${{ env.SHA }}
       - name: Helm lint
-        run: helm lint charts/client-ip
+        run: helm lint charts/client-ip --set image.tag="$SHA"
       # helm, kind and kubectl are preinstalled on GitHub-hosted runners
       - name: Create kind cluster
         run: kind create cluster --wait 120s
@@ -111,7 +111,7 @@ jobs:
           kubectl -n "$NAMESPACE" port-forward svc/client-ip 8080:80 >/dev/null &
           curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://localhost:8080/health
           echo
-          curl -fsS http://localhost:8080/
+          curl -fsS http://localhost:8080/ | python3 -c "import sys, json; d = json.load(sys.stdin); assert d.get('ip')"
       - name: Show cluster state on failure
         if: failure()
         run: |
