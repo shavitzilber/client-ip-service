@@ -47,9 +47,12 @@ def test_invalid_x_forwarded_for_does_not_use_later_hops():
 
 
 def test_health():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert False, "deliberate failure to exercise AI diagnosis"
+    
+#def test_health():
+#    response = client.get("/health")
+#    assert response.status_code == 200
+#    assert response.json() == {"status": "ok"}
 
 
 def test_ready():
