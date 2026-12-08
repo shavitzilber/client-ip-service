@@ -51,9 +51,11 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 
-uvicorn app.main:app --port 8080   # serve on http://localhost:8080
+ruff check .
+ruff format --check .
 python -m pytest                   # unit tests
-ruff check . && ruff format --check .   # lint
+
+uvicorn app.main:app --port 8080   # optional: serve on http://localhost:8080
 ```
 
 ### With Docker
@@ -116,7 +118,7 @@ Details worth knowing:
   AWS account, EKS credentials, or a long-lived staging environment, while still
   proving the chart and GHCR image work together on Kubernetes. What that setup
   cannot do, and how the same chart would be deployed for real, is in
-  [Limitations of this setup](#limitations-of-this-setup).
+  [Limitations and a production path](#limitations-and-a-production-path).
 - **Supply chain.** Actions are pinned to commit SHAs, and each job is granted
   only the token permissions it needs.
 
@@ -174,7 +176,7 @@ Everything below is set in [`charts/client-ip/values.yaml`](charts/client-ip/val
   root filesystem, all capabilities dropped, and a writable `emptyDir` at `/tmp`
   for anything that needs a temp path.
 
-## Limitations of this setup
+## Limitations and a production path
 
 Kind is the whole cluster, both on a laptop and in CI. The job creates it and the runner deletes it when the job ends, so there is nothing to inspect afterward and no address a reviewer can open in a browser. In production the same chart would install onto a cluster that stays up, such as EKS. CI would drop `kind create cluster` and `kind load`, authenticate with GitHub OIDC to an IAM role, and run `helm upgrade --install` against that cluster. The node pulls `ghcr.io/shavitzilber/client-ip-service:<commit-sha>` itself, so the package is public or the namespace has an image-pull secret.
 
@@ -182,4 +184,8 @@ The Service is `ClusterIP`. The only way in is `kubectl port-forward`, which con
 
 `X-Forwarded-For` is trusted as sent. That is correct only behind a proxy that overwrites the header. Nothing in this setup does that. The Ingress controller above is that proxy: it overwrites the header, which is what makes `/` return the caller's address instead of the proxy's.
 
-The app needs no Secret, and the chart stores none. If it later needed a token, the value would stay out of the chart. External Secrets (from AWS Secrets Manager) or SOPS with age would create a Kubernetes Secret, and the Deployment would load that Secret with `envFrom`. A Kubernetes Secret is base64, not encryption, so the ciphertext belongs in SOPS or the secret manager, not in `values.yaml`.
+The app needs no Secret, and the chart stores none. If it later needed a token, the value
+would stay out of the chart. [External Secrets](https://external-secrets.io/) (e.g. syncing
+from AWS Secrets Manager) or SOPS with age would create a Kubernetes Secret, and the
+Deployment would load that Secret with `envFrom`. A Kubernetes Secret is base64, not
+encryption, so the ciphertext belongs in SOPS or the external store, not in `values.yaml`.
